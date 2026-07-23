@@ -15,7 +15,15 @@
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
 
-namespace fonts = lgfx::v1::fonts;
+#include <Preferences.h>
+
+namespace ui {
+namespace {
+void initPalette();
+}
+}
+
+// namespace fonts = lgfx::v1::fonts;
 
 namespace ui {
 namespace radar {
@@ -31,6 +39,52 @@ uint16_t kColorTagAltitude = 0xFFE0;
 uint16_t kColorRunway = 0x4D5F;
 uint16_t kColorRunwayLabel = 0x7DFF;
 
+Theme g_current_theme = THEME_PHOSPHOR;
+float g_sweep_angle = 0.0f;
+
+struct Palette {
+  uint8_t bgR, bgG, bgB;
+  uint8_t gridR, gridG, gridB;
+  uint8_t acR, acG, acB;
+  uint8_t trackR, trackG, trackB;
+  uint8_t tagTypeR, tagTypeG, tagTypeB;
+  uint8_t tagAltR, tagAltG, tagAltB;
+  uint8_t rwyR, rwyG, rwyB;
+  uint8_t rwyLblR, rwyLblG, rwyLblB;
+};
+
+static const Palette kPalettes[THEME_COUNT] = {
+  // Phosphor (Green)
+  {4, 10, 28,     16, 120, 32,   255, 160, 0,   0, 255, 255,   255, 200, 0,   90, 200, 255,  56, 150, 170,  110, 210, 230},
+  // Amber (Orange)
+  {16, 6, 0,      255, 126, 0,   255, 220, 0,   255, 180, 0,   255, 255, 255, 255, 180, 50,  140, 70, 0,    200, 110, 0},
+  // Red (Alert)
+  {16, 0, 0,      255, 16, 16,   255, 255, 255, 255, 80, 80,   255, 220, 0,   255, 180, 180, 140, 10, 10,   200, 50, 50},
+  // White (Dark Mode)
+  {0, 0, 0,       200, 200, 200, 0, 255, 255,   100, 180, 255, 255, 255, 255, 180, 220, 255, 100, 100, 100, 160, 160, 160}
+};
+
+void themeInit() {
+  Preferences prefs;
+  if (prefs.begin("airscope", true)) {
+    uint8_t saved = prefs.getUChar("theme", 0);
+    g_current_theme = (saved < THEME_COUNT) ? static_cast<Theme>(saved) : THEME_PHOSPHOR;
+    prefs.end();
+  }
+  initPalette();
+}
+
+void themeNext() {
+  g_current_theme = static_cast<Theme>((g_current_theme + 1) % THEME_COUNT);
+  Preferences prefs;
+  if (prefs.begin("airscope", false)) {
+    prefs.putUChar("theme", static_cast<uint8_t>(g_current_theme));
+    prefs.end();
+  }
+  initPalette();
+  Serial.printf("Theme changed to %d\n", g_current_theme);
+}
+
 }  // namespace radar
 
 namespace {
@@ -44,6 +98,16 @@ float s_tag_vlw_size = 0.56f;
 const lgfx::GFXfont* s_cardinal_gfx = &fonts::FreeSansBold12pt7b;
 const lgfx::GFXfont* s_scale_gfx = &fonts::FreeSansBold9pt7b;
 const lgfx::GFXfont* s_tag_gfx = &fonts::FreeSansBold12pt7b;
+struct TargetHistoryItem {
+  char callsign[12];
+  float lat[3];
+  float lon[3];
+  uint8_t count = 0;
+  unsigned long last_seen_ms = 0;
+};
+
+static TargetHistoryItem s_history[services::adsb::kMaxAircraft];
+static size_t s_history_count = 0;
 
 bool s_tag_label_metrics_ready = false;
 bool s_tag_use_vlw = false;
@@ -175,31 +239,58 @@ void initTagLabelMetrics() {
 }
 
 void initPalette() {
-  radar::kColorBackground = tft.color565(radar::kBgR, radar::kBgG, radar::kBgB);
-  radar::kColorGrid = tft.color565(radar::kGridR, radar::kGridG, radar::kGridB);
+  const radar::Palette& p = radar::kPalettes[radar::g_current_theme];
+  radar::kColorBackground = tft.color565(p.bgR, p.bgG, p.bgB);
+  radar::kColorGrid = tft.color565(p.gridR, p.gridG, p.gridB);
   radar::kColorLabel = tft.color565(255, 255, 255);
   radar::kColorCenter = tft.color565(255, 255, 255);
   // GC9A01 BGR panel: swap R/B in color565 so logical red renders red on screen.
   if (config::kDisplayRgbOrder) {
-    radar::kColorAircraft =
-        tft.color565(radar::kAircraftB, radar::kAircraftG, radar::kAircraftR);
+    radar::kColorAircraft = tft.color565(p.acB, p.acG, p.acR);
   } else {
-    radar::kColorAircraft =
-        tft.color565(radar::kAircraftR, radar::kAircraftG, radar::kAircraftB);
+    radar::kColorAircraft = tft.color565(p.acR, p.acG, p.acB);
   }
-  radar::kColorTrackVector =
-      tft.color565(radar::kTrackR, radar::kTrackG, radar::kTrackB);
-  radar::kColorTagType =
-      tft.color565(radar::kTagTypeR, radar::kTagTypeG, radar::kTagTypeB);
-  radar::kColorTagAltitude =
-      tft.color565(radar::kTagAltR, radar::kTagAltG, radar::kTagAltB);
-  radar::kColorRunway =
-      tft.color565(radar::kRunwayR, radar::kRunwayG, radar::kRunwayB);
-  radar::kColorRunwayLabel = tft.color565(radar::kRunwayLabelR, radar::kRunwayLabelG,
-                                          radar::kRunwayLabelB);
+  radar::kColorTrackVector = tft.color565(p.trackR, p.trackG, p.trackB);
+  radar::kColorTagType = tft.color565(p.tagTypeR, p.tagTypeG, p.tagTypeB);
+  radar::kColorTagAltitude = tft.color565(p.tagAltR, p.tagAltG, p.tagAltB);
+  radar::kColorRunway = tft.color565(p.rwyR, p.rwyG, p.rwyB);
+  radar::kColorRunwayLabel = tft.color565(p.rwyLblR, p.rwyLblG, p.rwyLblB);
 }
 
 constexpr float kKmPerDeg = 111.0f;
+
+uint16_t blendColors(uint16_t color1, uint16_t color2, float alpha) {
+  uint8_t r1 = (color1 >> 11) & 0x1F;
+  uint8_t g1 = (color1 >> 5) & 0x3F;
+  uint8_t b1 = color1 & 0x1F;
+
+  uint8_t r2 = (color2 >> 11) & 0x1F;
+  uint8_t g2 = (color2 >> 5) & 0x3F;
+  uint8_t b2 = color2 & 0x1F;
+
+  uint8_t r = r1 * alpha + r2 * (1.0f - alpha);
+  uint8_t g = g1 * alpha + g2 * (1.0f - alpha);
+  uint8_t b = b1 * alpha + b2 * (1.0f - alpha);
+
+  return (r << 11) | (g << 5) | b;
+}
+
+void drawRadarSweep(float current_angle) {
+  const int cx = radar::kCenterX;
+  const int cy = radar::kCenterY;
+  const int grid_r = radar::kGridOuterRadius;
+
+  for (int i = 23; i >= 0; --i) {
+    float angle = current_angle - i * 1.0f;
+    float rad = angle * M_PI / 180.0f;
+    int tx = cx + static_cast<int>(grid_r * cosf(rad));
+    int ty = cy + static_cast<int>(grid_r * sinf(rad));
+
+    float intensity = 1.0f - (i / 24.0f);
+    uint16_t color = blendColors(radar::kColorGrid, radar::kColorBackground, intensity);
+    s_draw->drawLine(cx, cy, tx, ty, color);
+  }
+}
 
 void offsetKmFromCenter(float lat, float lon, float* dx_km, float* dy_km,
                         float* dist_km) {
@@ -325,7 +416,158 @@ void noseTip(int cx, int cy, float heading_deg, int* tip_x, int* tip_y) {
   *tip_y = cy - static_cast<int>(lroundf(cosf(rad) * radar::kAircraftNoseLenPx));
 }
 
-void drawHeadingTriangle(int cx, int cy, float heading_deg, uint16_t color) {
+enum AcType {
+  AC_TYPE_DEFAULT,
+  AC_TYPE_JET,
+  AC_TYPE_PROP,
+  AC_TYPE_HELI,
+  AC_TYPE_FIGHTER
+};
+
+AcType classifyAircraft(const char* type, float gs_knots) {
+  if (type == nullptr || type[0] == '\0') {
+    if (gs_knots > 180.0f) return AC_TYPE_JET;
+    return AC_TYPE_PROP;
+  }
+  
+  if (type[0] == 'H' && isdigit(type[1])) {
+    return AC_TYPE_HELI;
+  }
+  if (strncmp(type, "B206", 4) == 0 || strncmp(type, "B407", 4) == 0 ||
+      strncmp(type, "R22", 3) == 0 || strncmp(type, "R44", 3) == 0 ||
+      strncmp(type, "R66", 3) == 0 || strncmp(type, "AS50", 4) == 0 ||
+      strncmp(type, "AS35", 4) == 0 || strncmp(type, "AW13", 4) == 0 ||
+      strncmp(type, "EC35", 4) == 0 || strncmp(type, "EC45", 4) == 0 ||
+      strncmp(type, "UH60", 4) == 0) {
+    return AC_TYPE_HELI;
+  }
+
+  if (strncmp(type, "F15", 3) == 0 || strncmp(type, "F16", 3) == 0 ||
+      strncmp(type, "F18", 3) == 0 || strncmp(type, "F22", 3) == 0 ||
+      strncmp(type, "F35", 3) == 0 || strncmp(type, "FA1", 3) == 0 ||
+      strncmp(type, "A10", 3) == 0 || strncmp(type, "T38", 3) == 0 ||
+      strncmp(type, "T45", 3) == 0 || strncmp(type, "MIG", 3) == 0 ||
+      strncmp(type, "SU2", 3) == 0 || strncmp(type, "SU3", 3) == 0 ||
+      strncmp(type, "J10", 3) == 0 || strncmp(type, "J15", 3) == 0 ||
+      strncmp(type, "J20", 3) == 0 || strncmp(type, "E2", 2) == 0) {
+    return AC_TYPE_FIGHTER;
+  }
+
+  if ((type[0] == 'A' && type[1] == '3' && isdigit(type[2])) ||
+      (type[0] == 'B' && type[1] == '7' && isdigit(type[2])) ||
+      strncmp(type, "CRJ", 3) == 0 || strncmp(type, "ERJ", 3) == 0 ||
+      strncmp(type, "E17", 3) == 0 || strncmp(type, "E19", 3) == 0 ||
+      strncmp(type, "E75", 3) == 0 || strncmp(type, "E90", 3) == 0 ||
+      strncmp(type, "MD8", 3) == 0 || strncmp(type, "MD9", 3) == 0 ||
+      strncmp(type, "B70", 3) == 0 || strncmp(type, "B72", 3) == 0 ||
+      strncmp(type, "GLF", 3) == 0 || strncmp(type, "F2T", 3) == 0 ||
+      strncmp(type, "LJ", 2) == 0 || strncmp(type, "CL6", 3) == 0 ||
+      strncmp(type, "C55", 3) == 0 || strncmp(type, "C56", 3) == 0 ||
+      strncmp(type, "C68", 3) == 0 || strncmp(type, "C75", 3) == 0) {
+    return AC_TYPE_JET;
+  }
+
+  if (strncmp(type, "C17", 3) == 0 || strncmp(type, "C15", 3) == 0 ||
+      strncmp(type, "C18", 3) == 0 || strncmp(type, "C20", 3) == 0 ||
+      strncmp(type, "C21", 3) == 0 || strncmp(type, "PA2", 3) == 0 ||
+      strncmp(type, "PA3", 3) == 0 || strncmp(type, "PA4", 3) == 0 ||
+      strncmp(type, "SR2", 3) == 0 || strncmp(type, "DA4", 3) == 0 ||
+      strncmp(type, "BE3", 3) == 0 || strncmp(type, "BE5", 3) == 0 ||
+      strncmp(type, "BE9", 3) == 0 || strncmp(type, "B35", 3) == 0 ||
+      strncmp(type, "M20", 3) == 0 || strncmp(type, "PC1", 3) == 0 ||
+      strncmp(type, "RV", 2) == 0) {
+    return AC_TYPE_PROP;
+  }
+
+  if (gs_knots > 180.0f) {
+    return AC_TYPE_JET;
+  }
+  
+  return AC_TYPE_PROP;
+}
+
+void drawJetIcon(int cx, int cy, float heading_deg, uint16_t color) {
+  constexpr float kDegToRad = 0.01745329252f;
+  const float rad = heading_deg * kDegToRad;
+  const float sin_h = sinf(rad);
+  const float cos_h = cosf(rad);
+
+  int nose_x = cx + static_cast<int>(8.0f * sin_h);
+  int nose_y = cy - static_cast<int>(8.0f * cos_h);
+  int tail_x = cx - static_cast<int>(8.0f * sin_h);
+  int tail_y = cy + static_cast<int>(8.0f * cos_h);
+  s_draw->drawLine(nose_x, nose_y, tail_x, tail_y, color);
+
+  int wing_center_x = cx + static_cast<int>(1.0f * sin_h);
+  int wing_center_y = cy - static_cast<int>(1.0f * cos_h);
+  int wing_left_x = wing_center_x - static_cast<int>(8.0f * cos_h + 4.0f * sin_h);
+  int wing_left_y = wing_center_y - static_cast<int>(8.0f * sin_h - 4.0f * cos_h);
+  int wing_right_x = wing_center_x + static_cast<int>(8.0f * cos_h - 4.0f * sin_h);
+  int wing_right_y = wing_center_y + static_cast<int>(8.0f * sin_h + 4.0f * cos_h);
+  s_draw->drawLine(wing_center_x, wing_center_y, wing_left_x, wing_left_y, color);
+  s_draw->drawLine(wing_center_x, wing_center_y, wing_right_x, wing_right_y, color);
+
+  int tailplane_left_x = tail_x - static_cast<int>(3.0f * cos_h + 1.0f * sin_h);
+  int tailplane_left_y = tail_y - static_cast<int>(3.0f * sin_h - 1.0f * cos_h);
+  int tailplane_right_x = tail_x + static_cast<int>(3.0f * cos_h - 1.0f * sin_h);
+  int tailplane_right_y = tail_y + static_cast<int>(3.0f * sin_h + 1.0f * cos_h);
+  s_draw->drawLine(tail_x, tail_y, tailplane_left_x, tailplane_left_y, color);
+  s_draw->drawLine(tail_x, tail_y, tailplane_right_x, tailplane_right_y, color);
+}
+
+void drawPropIcon(int cx, int cy, float heading_deg, uint16_t color) {
+  constexpr float kDegToRad = 0.01745329252f;
+  const float rad = heading_deg * kDegToRad;
+  const float sin_h = sinf(rad);
+  const float cos_h = cosf(rad);
+
+  int nose_x = cx + static_cast<int>(6.0f * sin_h);
+  int nose_y = cy - static_cast<int>(6.0f * cos_h);
+  int tail_x = cx - static_cast<int>(6.0f * sin_h);
+  int tail_y = cy + static_cast<int>(6.0f * cos_h);
+  s_draw->drawLine(nose_x, nose_y, tail_x, tail_y, color);
+
+  int wing_center_x = cx + static_cast<int>(1.0f * sin_h);
+  int wing_center_y = cy - static_cast<int>(1.0f * cos_h);
+  int wing_left_x = wing_center_x - static_cast<int>(7.0f * cos_h);
+  int wing_left_y = wing_center_y - static_cast<int>(7.0f * sin_h);
+  int wing_right_x = wing_center_x + static_cast<int>(7.0f * cos_h);
+  int wing_right_y = wing_center_y + static_cast<int>(7.0f * sin_h);
+  s_draw->drawLine(wing_left_x, wing_left_y, wing_right_x, wing_right_y, color);
+
+  int tailplane_left_x = tail_x - static_cast<int>(3.0f * cos_h);
+  int tailplane_left_y = tail_y - static_cast<int>(3.0f * sin_h);
+  int tailplane_right_x = tail_x + static_cast<int>(3.0f * cos_h);
+  int tailplane_right_y = tail_y + static_cast<int>(3.0f * sin_h);
+  s_draw->drawLine(tailplane_left_x, tailplane_left_y, tailplane_right_x, tailplane_right_y, color);
+}
+
+void drawHeliIcon(int cx, int cy, float heading_deg, uint16_t color) {
+  constexpr float kDegToRad = 0.01745329252f;
+  const float rad = heading_deg * kDegToRad;
+  const float sin_h = sinf(rad);
+  const float cos_h = cosf(rad);
+
+  s_draw->drawCircle(cx, cy, 3, color);
+
+  int tail_x = cx - static_cast<int>(7.0f * sin_h);
+  int tail_y = cy + static_cast<int>(7.0f * cos_h);
+  s_draw->drawLine(cx, cy, tail_x, tail_y, color);
+
+  int rotor_left_x = tail_x - static_cast<int>(2.0f * cos_h);
+  int rotor_left_y = tail_y - static_cast<int>(2.0f * sin_h);
+  int rotor_right_x = tail_x + static_cast<int>(2.0f * cos_h);
+  int rotor_right_y = tail_y + static_cast<int>(2.0f * sin_h);
+  s_draw->drawLine(rotor_left_x, rotor_left_y, rotor_right_x, rotor_right_y, color);
+
+  int main_left_x = cx - static_cast<int>(6.0f * cos_h);
+  int main_left_y = cy - static_cast<int>(6.0f * sin_h);
+  int main_right_x = cx + static_cast<int>(6.0f * cos_h);
+  int main_right_y = cy + static_cast<int>(6.0f * sin_h);
+  s_draw->drawLine(main_left_x, main_left_y, main_right_x, main_right_y, color);
+}
+
+void drawDefaultTriangle(int cx, int cy, float heading_deg, uint16_t color) {
   constexpr float kDegToRad = 0.01745329252f;
   const float rad = heading_deg * kDegToRad;
   const float sin_h = sinf(rad);
@@ -345,6 +587,52 @@ void drawHeadingTriangle(int cx, int cy, float heading_deg, uint16_t color) {
 
   s_draw->fillTriangle(tip_x, tip_y, base_x + wing_x, base_y + wing_y,
                        base_x - wing_x, base_y - wing_y, color);
+}
+
+void drawFighterIcon(int cx, int cy, float heading_deg, uint16_t color) {
+  constexpr float kDegToRad = 0.01745329252f;
+  const float rad = heading_deg * kDegToRad;
+  const float sin_h = sinf(rad);
+  const float cos_h = cosf(rad);
+
+  int nose_x = cx + static_cast<int>(7.0f * sin_h);
+  int nose_y = cy - static_cast<int>(7.0f * cos_h);
+  int tail_x = cx - static_cast<int>(7.0f * sin_h);
+  int tail_y = cy + static_cast<int>(7.0f * cos_h);
+  s_draw->drawLine(nose_x, nose_y, tail_x, tail_y, color);
+
+  int wing_root_x = cx + static_cast<int>(2.0f * sin_h);
+  int wing_root_y = cy - static_cast<int>(2.0f * cos_h);
+  int wing_left_x = wing_root_x - static_cast<int>(6.0f * cos_h + 7.0f * sin_h);
+  int wing_left_y = wing_root_y - static_cast<int>(6.0f * sin_h - 7.0f * cos_h);
+  int wing_right_x = wing_root_x + static_cast<int>(6.0f * cos_h - 7.0f * sin_h);
+  int wing_right_y = wing_root_y + static_cast<int>(6.0f * sin_h + 7.0f * cos_h);
+  
+  s_draw->drawLine(wing_root_x, wing_root_y, wing_left_x, wing_left_y, color);
+  s_draw->drawLine(wing_root_x, wing_root_y, wing_right_x, wing_right_y, color);
+  s_draw->drawLine(wing_left_x, wing_left_y, tail_x, tail_y, color);
+  s_draw->drawLine(wing_right_x, wing_right_y, tail_x, tail_y, color);
+}
+
+void drawHeadingTriangle(int cx, int cy, float heading_deg, uint16_t color, const char* type, float gs_knots) {
+  AcType classification = classifyAircraft(type, gs_knots);
+  switch (classification) {
+    case AC_TYPE_JET:
+      drawJetIcon(cx, cy, heading_deg, color);
+      break;
+    case AC_TYPE_PROP:
+      drawPropIcon(cx, cy, heading_deg, color);
+      break;
+    case AC_TYPE_HELI:
+      drawHeliIcon(cx, cy, heading_deg, color);
+      break;
+    case AC_TYPE_FIGHTER:
+      drawFighterIcon(cx, cy, heading_deg, color);
+      break;
+    default:
+      drawDefaultTriangle(cx, cy, heading_deg, color);
+      break;
+  }
 }
 
 void drawSpeedVector(int cx, int cy, float heading_deg, float track_deg,
@@ -485,8 +773,94 @@ void sortBeyondDotsFarFirst(BeyondDotDrawItem* items, size_t count) {
 void drawAircraft() {
   initLabelMetrics();
 
-  const size_t n = services::adsb::aircraftCount();
-  const services::adsb::Aircraft* planes = services::adsb::aircraftList();
+  static services::adsb::Aircraft local_planes[services::adsb::kMaxAircraft];
+  const size_t n = services::adsb::copyAircraftList(local_planes, services::adsb::kMaxAircraft);
+
+  // 1. Clear stale history items (older than 20 seconds)
+  unsigned long now_ms = millis();
+  for (size_t i = 0; i < s_history_count; ) {
+    if (now_ms - s_history[i].last_seen_ms > 20000) {
+      if (s_history_count > 1) {
+        s_history[i] = s_history[s_history_count - 1];
+      }
+      s_history_count--;
+    } else {
+      ++i;
+    }
+  }
+
+  // 2. Update history list with current aircraft
+  for (size_t i = 0; i < n; ++i) {
+    if (local_planes[i].callsign[0] == '\0') {
+      continue;
+    }
+    int idx = -1;
+    for (size_t h = 0; h < s_history_count; ++h) {
+      if (strcmp(s_history[h].callsign, local_planes[i].callsign) == 0) {
+        idx = h;
+        break;
+      }
+    }
+    if (idx != -1) {
+      // Check if coordinates changed significantly
+      float dlat = fabsf(s_history[idx].lat[0] - local_planes[i].lat);
+      float dlon = fabsf(s_history[idx].lon[0] - local_planes[i].lon);
+      if (dlat > 0.00001f || dlon > 0.00001f) {
+        // Shift history
+        s_history[idx].lat[2] = s_history[idx].lat[1];
+        s_history[idx].lon[2] = s_history[idx].lon[1];
+        s_history[idx].lat[1] = s_history[idx].lat[0];
+        s_history[idx].lon[1] = s_history[idx].lon[0];
+        s_history[idx].lat[0] = local_planes[i].lat;
+        s_history[idx].lon[0] = local_planes[i].lon;
+        s_history[idx].count = std::min(static_cast<uint8_t>(3), static_cast<uint8_t>(s_history[idx].count + 1));
+      }
+      s_history[idx].last_seen_ms = now_ms;
+    } else {
+      // Add new history item
+      if (s_history_count < services::adsb::kMaxAircraft) {
+        strncpy(s_history[s_history_count].callsign, local_planes[i].callsign, sizeof(s_history[s_history_count].callsign) - 1);
+        s_history[s_history_count].callsign[sizeof(s_history[s_history_count].callsign) - 1] = '\0';
+        s_history[s_history_count].lat[0] = local_planes[i].lat;
+        s_history[s_history_count].lon[0] = local_planes[i].lon;
+        s_history[s_history_count].count = 1;
+        s_history[s_history_count].last_seen_ms = now_ms;
+        s_history_count++;
+      }
+    }
+  }
+
+  // 3. Draw fading history trails
+  for (size_t i = 0; i < n; ++i) {
+    if (local_planes[i].callsign[0] == '\0') {
+      continue;
+    }
+    int idx = -1;
+    for (size_t h = 0; h < s_history_count; ++h) {
+      if (strcmp(s_history[h].callsign, local_planes[i].callsign) == 0) {
+        idx = h;
+        break;
+      }
+    }
+    if (idx != -1 && s_history[idx].count > 1) {
+      for (uint8_t j = 1; j < s_history[idx].count; ++j) {
+        float dx_km = 0.0f;
+        float dy_km = 0.0f;
+        float dist_km = 0.0f;
+        offsetKmFromCenter(s_history[idx].lat[j], s_history[idx].lon[j], &dx_km, &dy_km, &dist_km);
+        if (isInsideOuterRingKm(dist_km)) {
+          int hx = 0;
+          int hy = 0;
+          latLonToScreen(s_history[idx].lat[j], s_history[idx].lon[j], &hx, &hy);
+          
+          float intensity = (j == 1) ? 0.6f : 0.3f;
+          uint16_t trail_color = blendColors(radar::kColorAircraft, radar::kColorBackground, intensity);
+          int dot_size = (j == 1) ? 2 : 1;
+          s_draw->fillCircle(hx, hy, dot_size, trail_color);
+        }
+      }
+    }
+  }
 
   AircraftDrawItem items[services::adsb::kMaxAircraft];
   BeyondDotDrawItem dots[services::adsb::kMaxAircraft];
@@ -497,12 +871,12 @@ void drawAircraft() {
     float dx_km = 0.0f;
     float dy_km = 0.0f;
     float dist_km = 0.0f;
-    offsetKmFromCenter(planes[i].lat, planes[i].lon, &dx_km, &dy_km, &dist_km);
+    offsetKmFromCenter(local_planes[i].lat, local_planes[i].lon, &dx_km, &dy_km, &dist_km);
 
     if (isInsideOuterRingKm(dist_km)) {
       int x = 0;
       int y = 0;
-      latLonToScreen(planes[i].lat, planes[i].lon, &x, &y);
+      latLonToScreen(local_planes[i].lat, local_planes[i].lon, &x, &y);
       items[draw_count].index = i;
       items[draw_count].x = x;
       items[draw_count].y = y;
@@ -513,7 +887,7 @@ void drawAircraft() {
 
     int dot_x = 0;
     int dot_y = 0;
-    if (!beyondRingEdgeDotFromLatLon(planes[i].lat, planes[i].lon, &dot_x,
+    if (!beyondRingEdgeDotFromLatLon(local_planes[i].lat, local_planes[i].lon, &dot_x,
                                      &dot_y)) {
       continue;
     }
@@ -533,13 +907,14 @@ void drawAircraft() {
     const size_t i = items[d].index;
     const int x = items[d].x;
     const int y = items[d].y;
-    drawSpeedVector(x, y, planes[i].nose_deg, planes[i].track_deg,
-                    planes[i].gs_knots, radar::kColorTrackVector);
-    drawHeadingTriangle(x, y, planes[i].nose_deg, radar::kColorAircraft);
+    drawSpeedVector(x, y, local_planes[i].nose_deg, local_planes[i].track_deg,
+                    local_planes[i].gs_knots, radar::kColorTrackVector);
+    drawHeadingTriangle(x, y, local_planes[i].nose_deg, radar::kColorAircraft,
+                        local_planes[i].type, local_planes[i].gs_knots);
   }
   for (size_t d = 0; d < draw_count; ++d) {
     const size_t i = items[d].index;
-    drawAircraftTag(items[d].x, items[d].y, planes[i]);
+    drawAircraftTag(items[d].x, items[d].y, local_planes[i]);
   }
 }
 
@@ -602,6 +977,40 @@ void drawRings(int cx, int cy, int outer_radius) {
   }
 }
 
+void drawDegreeTicks(int cx, int cy, int radius) {
+  for (int angle = 0; angle < 360; angle += 10) {
+    if (angle == 0 || angle == 90 || angle == 180 || angle == 270) {
+      continue;
+    }
+    int length = (angle % 30 == 0) ? 7 : 3;
+    float rad = angle * M_PI / 180.0f;
+    float c = cosf(rad);
+    float s = sinf(rad);
+    int x1 = cx + static_cast<int>(radius * c);
+    int y1 = cy + static_cast<int>(radius * s);
+    int x2 = cx + static_cast<int>((radius - length) * c);
+    int y2 = cy + static_cast<int>((radius - length) * s);
+    s_draw->drawLine(x1, y1, x2, y2, radar::kColorGrid);
+  }
+}
+
+void drawRingLabels(int cx, int cy, int outer_radius) {
+  s_draw->setFont(&fonts::FreeSansBold9pt7b);
+  s_draw->setTextColor(radar::kColorGrid);
+  s_draw->setTextDatum(textdatum_t::bottom_left);
+  
+  float r3_km = radar::rangeCurrent().ring3_km;
+  bool miles = radar::useMiles();
+  
+  char buf[8];
+  
+  radar::formatRing3Label(buf, sizeof(buf), r3_km / 3.0f, miles);
+  s_draw->drawString(buf, cx + 4, cy - (outer_radius / 3) - 2);
+  
+  radar::formatRing3Label(buf, sizeof(buf), r3_km * 2.0f / 3.0f, miles);
+  s_draw->drawString(buf, cx + 4, cy - (outer_radius * 2 / 3) - 2);
+}
+
 void drawCrosshairs(int cx, int cy, int radius, uint16_t color) {
   s_draw->drawWideLine(cx, cy - radius, cx, cy + radius,
                        radar::kGridStrokeHalfWidth, color);
@@ -647,6 +1056,8 @@ void drawStaticGrid(Gfx& gfx) {
 
   gfx.fillScreen(radar::kColorBackground);
   drawRings(cx, cy, grid_r);
+  drawDegreeTicks(cx, cy, grid_r);
+  drawRingLabels(cx, cy, grid_r);
   drawCrosshairs(cx, cy, grid_r, radar::kColorGrid);
   initPalette();
   runway::drawLargeAirportRunways(gfx);
@@ -676,6 +1087,7 @@ void renderFrame() {
   drawStaticGrid(s_frame);  // opens its own DrawScope(s_frame)
   {
     const DrawScope scope(s_frame);
+    drawRadarSweep(radar::g_sweep_angle);
     drawAircraft();
   }
   s_frame.pushSprite(0, 0);
@@ -696,6 +1108,7 @@ void radarDisplayDraw() {
   // Fallback when the sprite can't be allocated: draw straight to the panel.
   const DrawScope scope(tft);
   drawStaticGrid(tft);
+  drawRadarSweep(radar::g_sweep_angle);
   drawAircraft();
   tft.setTextDatum(textdatum_t::top_left);
 }

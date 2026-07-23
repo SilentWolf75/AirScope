@@ -5,6 +5,8 @@
 
 #include <ArduinoJson.h>
 
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <cstring>
 
 #include "config.h"
@@ -15,75 +17,14 @@ namespace {
 
 constexpr char kApiBase[] = "https://opendata.adsb.fi/api/v3/lat/";
 constexpr float kKmPerNm = 1.852f;
-constexpr int kConnectAttemptMs = 200;
 constexpr unsigned long kRequestTimeoutMs = 10000;
+/** Keep the last contacts through brief empty responses (feed hiccups). */
+constexpr unsigned long kEmptyRetainMs = 10000;
 
 Aircraft s_aircraft[kMaxAircraft];
 size_t s_aircraft_count = 0;
-PollFn s_poll_fn = nullptr;
-
-void pollNetwork() {
-  if (s_poll_fn != nullptr) {
-    s_poll_fn();
-  }
-}
-
-int performGetWithPoll(HTTPClient& http) {
-  http.setConnectTimeout(kConnectAttemptMs);
-  const unsigned long deadline = millis() + kRequestTimeoutMs;
-  while (millis() < deadline) {
-    pollNetwork();
-    const int code = http.GET();
-    if (code > 0) {
-      return code;
-    }
-    if (code != HTTPC_ERROR_CONNECTION_REFUSED &&
-        code != HTTPC_ERROR_NOT_CONNECTED) {
-      return code;
-    }
-    delay(5);
-  }
-  return HTTPC_ERROR_READ_TIMEOUT;
-}
-
-bool readResponseBodyWithPoll(HTTPClient& http, String& payload) {
-  WiFiClient* stream = http.getStreamPtr();
-  if (stream == nullptr) {
-    return false;
-  }
-
-  const int content_length = http.getSize();
-  if (content_length > 0) {
-    payload.reserve(static_cast<unsigned>(content_length + 1));
-  }
-
-  uint8_t buffer[512];
-  const unsigned long deadline = millis() + kRequestTimeoutMs;
-  while (millis() < deadline) {
-    pollNetwork();
-    const int available = stream->available();
-    if (available > 0) {
-      const int to_read =
-          available > static_cast<int>(sizeof(buffer)) ? static_cast<int>(sizeof(buffer))
-                                                       : available;
-      const int read_bytes = stream->readBytes(buffer, to_read);
-      if (read_bytes > 0) {
-        payload.concat(reinterpret_cast<const char*>(buffer),
-                       static_cast<unsigned>(read_bytes));
-      }
-    }
-    if (content_length > 0 &&
-        static_cast<int>(payload.length()) >= content_length) {
-      break;
-    }
-    if (!http.connected() && stream->available() <= 0) {
-      break;
-    }
-    delay(1);
-  }
-
-  return payload.length() > 0;
-}
+unsigned long s_last_nonempty_ms = 0;
+SemaphoreHandle_t s_aircraft_mutex = xSemaphoreCreateMutex();
 
 float kmToNauticalMiles(float km) { return km / kKmPerNm; }
 
@@ -199,11 +140,20 @@ void fillTagFields(Aircraft* ac, const JsonObject& plane) {
 
 }  // namespace
 
-void setPollFn(PollFn fn) { s_poll_fn = fn; }
-
-size_t aircraftCount() { return s_aircraft_count; }
-
-const Aircraft* aircraftList() { return s_aircraft; }
+size_t copyAircraftList(Aircraft* dest, size_t max_count) {
+  if (s_aircraft_mutex == NULL) {
+    return 0;
+  }
+  // The writer only holds the mutex for a memcpy, so blocking here is bounded.
+  xSemaphoreTake(s_aircraft_mutex, portMAX_DELAY);
+  size_t count = s_aircraft_count;
+  if (count > max_count) {
+    count = max_count;
+  }
+  memcpy(dest, s_aircraft, count * sizeof(Aircraft));
+  xSemaphoreGive(s_aircraft_mutex);
+  return count;
+}
 
 bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
   const float dist_nm = kmToNauticalMiles(fetch_radius_km);
@@ -224,36 +174,39 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
     return false;
   }
 
+  http.setConnectTimeout(kRequestTimeoutMs);
   http.setTimeout(kRequestTimeoutMs);
-  const int code = performGetWithPoll(http);
+  const int code = http.GET();
   if (code != HTTP_CODE_OK) {
     Serial.printf("adsb: HTTP %d\n", code);
     http.end();
     return false;
   }
 
-  String payload;
-  if (!readResponseBodyWithPoll(http, payload)) {
-    Serial.println("adsb: empty response");
-    http.end();
-    return false;
+  // Parse straight from the socket with a field filter: only the keys we use
+  // are ever allocated, so peak RAM stays small even over busy airspace.
+  JsonDocument filter;
+  JsonObject plane_filter = filter["ac"].add<JsonObject>();
+  for (const char* key :
+       {"hex", "flight", "t", "lat", "lon", "alt_baro", "alt_geom",
+        "true_heading", "mag_heading", "track", "dir", "gs", "tas", "ias"}) {
+    plane_filter[key] = true;
   }
-  http.end();
 
   JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, payload);
+  const DeserializationError err =
+      deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
+  http.end();
   if (err) {
     Serial.printf("adsb: JSON parse error: %s\n", err.c_str());
     return false;
   }
 
   JsonArray ac = doc["ac"].as<JsonArray>();
-  if (ac.isNull()) {
-    s_aircraft_count = 0;
-    return true;
-  }
 
   size_t n = 0;
+  Aircraft temp_aircraft[kMaxAircraft];
+
   for (JsonObject plane : ac) {
     if (n >= kMaxAircraft) {
       break;
@@ -265,16 +218,35 @@ bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km) {
       continue;
     }
 
-    s_aircraft[n].lat = plane["lat"].as<float>();
-    s_aircraft[n].lon = plane["lon"].as<float>();
-    s_aircraft[n].nose_deg = pickNoseHeading(plane);
-    s_aircraft[n].track_deg = pickTrackHeading(plane);
-    s_aircraft[n].gs_knots = pickGroundSpeed(plane);
-    fillTagFields(&s_aircraft[n], plane);
+    temp_aircraft[n].lat = plane["lat"].as<float>();
+    temp_aircraft[n].lon = plane["lon"].as<float>();
+    temp_aircraft[n].nose_deg = pickNoseHeading(plane);
+    temp_aircraft[n].track_deg = pickTrackHeading(plane);
+    temp_aircraft[n].gs_knots = pickGroundSpeed(plane);
+    fillTagFields(&temp_aircraft[n], plane);
     ++n;
   }
 
+  const unsigned long now_ms = millis();
+  if (n == 0) {
+    // Feed sometimes returns a blank list for one poll; keep the last
+    // contacts briefly instead of blinking every plane off the scope.
+    if (s_aircraft_count > 0 && now_ms - s_last_nonempty_ms < kEmptyRetainMs) {
+      Serial.println("adsb: empty response — retaining previous contacts");
+      return true;
+    }
+  } else {
+    s_last_nonempty_ms = now_ms;
+  }
+
+  if (s_aircraft_mutex == NULL) {
+    return false;
+  }
+  xSemaphoreTake(s_aircraft_mutex, portMAX_DELAY);
   s_aircraft_count = n;
+  memcpy(s_aircraft, temp_aircraft, n * sizeof(Aircraft));
+  xSemaphoreGive(s_aircraft_mutex);
+
   Serial.printf("adsb: %u aircraft\n", static_cast<unsigned>(n));
   return true;
 }

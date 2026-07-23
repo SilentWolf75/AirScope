@@ -7,11 +7,11 @@
 namespace config {
 
 // --- Wi-Fi portal ---
-constexpr char kPortalApName[] = "PlaneRadar-Setup";
+constexpr char kPortalApName[] = "AirScope-Setup";
 constexpr char kPortalIp[] = "192.168.4.1";
-/** mDNS host (no ".local" suffix); browser: http://plane-radar.local */
-constexpr char kPortalHostname[] = "plane-radar";
-constexpr char kPortalHostUrl[] = "plane-radar.local";
+/** mDNS host (no ".local" suffix); browser: http://airscope.local */
+constexpr char kPortalHostname[] = "airscope";
+constexpr char kPortalHostUrl[] = "airscope.local";
 
 /** Per-attempt STA connect wait (ms); retried kWifiConnectAttempts times. */
 constexpr unsigned long kWifiConnectAttemptMs = 15000;
@@ -25,16 +25,16 @@ constexpr unsigned long kWifiReconnectIntervalMs = 15000;
 
 // --- BOOT button (ESP32-C3 Super Mini, active LOW) ---
 constexpr gpio_num_t kBootPin = GPIO_NUM_9;
-constexpr unsigned long kBootResetHoldMs = 3000UL;
+constexpr unsigned long kBootResetHoldMs = 5000UL;
 /** Ignore BOOT taps shorter than this (debounce). */
 constexpr unsigned long kBootTapMinMs = 40UL;
 
 // --- Display: GC9A01 1.28" round 240×240 (SPI) ---
-constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_0;
-constexpr gpio_num_t kDisplayPinCs = GPIO_NUM_1;
-constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_10;
-constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_3;  // display SDA
-constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_4;  // display SCL
+constexpr gpio_num_t kDisplayPinRst = GPIO_NUM_4;  // D2
+constexpr gpio_num_t kDisplayPinCs = GPIO_NUM_3;   // D1
+constexpr gpio_num_t kDisplayPinDc = GPIO_NUM_2;   // D0
+constexpr gpio_num_t kDisplayPinMosi = GPIO_NUM_10; // D10 (SDA)
+constexpr gpio_num_t kDisplayPinSclk = GPIO_NUM_8;  // D8 (SCL)
 
 constexpr int kDisplayWidth = 240;
 constexpr int kDisplayHeight = 240;

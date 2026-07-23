@@ -17,12 +17,7 @@ struct Aircraft {
 
 constexpr size_t kMaxAircraft = 64;
 
-size_t aircraftCount();
-const Aircraft* aircraftList();
-
-/** Hook invoked during long HTTP I/O (e.g. wifiLoop). Optional. */
-using PollFn = void (*)();
-void setPollFn(PollFn fn);
+size_t copyAircraftList(Aircraft* dest, size_t max_count);
 
 /** Fetch aircraft within fetch_radius_km of center_lat/lon from adsb.fi. */
 bool fetchUpdate(double center_lat, double center_lon, float fetch_radius_km);

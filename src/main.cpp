@@ -12,6 +12,7 @@
 #include "services/wifi_setup.h"
 #include "ui/radar_display.h"
 #include "ui/radar_range.h"
+#include "ui/radar_theme.h"
 #include "ui/status_screens.h"
 
 namespace {
@@ -20,6 +21,7 @@ bool g_radar_visible = false;
 unsigned long g_wifi_down_since = 0;
 unsigned long g_last_reconnect_ms = 0;
 unsigned long g_last_adsb_fetch_ms = 0;
+unsigned long g_last_sweep_draw_ms = 0;
 
 void showRadarIfConnected() {
   if (WiFi.status() != WL_CONNECTED) {
@@ -43,21 +45,39 @@ void onRangeTap() {
 }
 
 void handleBootButton() {
+  static unsigned long s_last_tap_ms = 0;
+  static int s_tap_count = 0;
+
   bootButtonPollLongPress();
   if (bootButtonConsumeTap()) {
-    onRangeTap();
+    s_tap_count++;
+    s_last_tap_ms = millis();
+  }
+
+  if (s_tap_count > 0 && millis() - s_last_tap_ms > 250) {
+    if (s_tap_count == 1) {
+      onRangeTap();
+    } else if (s_tap_count >= 2) {
+      ui::radar::themeNext();
+      if (g_radar_visible && WiFi.status() == WL_CONNECTED) {
+        ui::radarDisplayDraw();
+      }
+    }
+    s_tap_count = 0;
   }
 }
 
-void fetchAndDrawAircraft() {
-  const float fetch_km = ui::radar::fetchRadiusKm();
-  if (!services::adsb::fetchUpdate(services::location::lat(),
-                                   services::location::lon(), fetch_km)) {
-    handleBootButton();
-    return;
+TaskHandle_t g_fetch_task_handle = NULL;
+
+void fetchAdsbTask(void* parameter) {
+  while (true) {
+    if (WiFi.status() == WL_CONNECTED && g_radar_visible) {
+      const float fetch_km = ui::radar::fetchRadiusKm();
+      services::adsb::fetchUpdate(services::location::lat(),
+                                  services::location::lon(), fetch_km);
+    }
+    vTaskDelay(pdMS_TO_TICKS(config::kAdsbFetchIntervalMs));
   }
-  ui::radarDisplayRefreshAircraft();
-  handleBootButton();
 }
 
 }  // namespace
@@ -70,12 +90,22 @@ void setup() {
 
   bootButtonInit();
   displayInit();
+  statusScreenSplash();
   if (wifiShowsSetupScreenOnBoot()) {
     statusScreenPortal();
   }
   services::location::init();
   ui::radar::rangeInit();
-  services::adsb::setPollFn(wifiLoop);
+  ui::radar::themeInit();
+
+  xTaskCreate(
+    fetchAdsbTask,
+    "fetch_adsb",
+    12288,
+    NULL,
+    1,
+    &g_fetch_task_handle
+  );
 
   if (wifiSetupConnect()) {
     showRadarIfConnected();
@@ -85,6 +115,16 @@ void setup() {
 void loop() {
   handleBootButton();
   wifiLoop();
+
+  if (g_radar_visible && WiFi.status() == WL_CONNECTED &&
+      millis() - g_last_sweep_draw_ms >= 40) {
+    g_last_sweep_draw_ms = millis();
+    ui::radar::g_sweep_angle += 3.0f;
+    if (ui::radar::g_sweep_angle >= 360.0f) {
+      ui::radar::g_sweep_angle -= 360.0f;
+    }
+    ui::radarDisplayRefreshAircraft();
+  }
 
   if (WiFi.status() != WL_CONNECTED) {
     if (g_radar_visible) {
@@ -109,9 +149,6 @@ void loop() {
     g_wifi_down_since = 0;
     if (!g_radar_visible) {
       showRadarIfConnected();
-    } else if (millis() - g_last_adsb_fetch_ms >= config::kAdsbFetchIntervalMs) {
-      g_last_adsb_fetch_ms = millis();
-      fetchAndDrawAircraft();
     }
   }
 

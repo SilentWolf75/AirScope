@@ -11,7 +11,7 @@
 #include "hardware/display.h"
 #include "hardware/display_font.h"
 
-namespace fonts = lgfx::v1::fonts;
+// namespace fonts = lgfx::v1::fonts;
 
 namespace {
 
@@ -50,6 +50,7 @@ struct TextLine {
   const char* text;
   float vlw_size;
   const lgfx::GFXfont* gfx_font;
+  uint16_t color;
 };
 
 int lineHeightGfx(const lgfx::GFXfont* font) {
@@ -70,9 +71,8 @@ void applyLineStyle(const TextLine& line) {
   }
 }
 
-void drawTextBlock(uint16_t bg, uint16_t fg, const TextLine* lines, size_t count) {
+void drawTextBlock(uint16_t bg, const TextLine* lines, size_t count) {
   tft.fillScreen(bg);
-  tft.setTextColor(fg, bg);
   tft.setTextDatum(textdatum_t::middle_center);
 
   int total_h = 0;
@@ -90,6 +90,7 @@ void drawTextBlock(uint16_t bg, uint16_t fg, const TextLine* lines, size_t count
   int y = (config::kDisplayHeight - total_h) / 2;
   for (size_t i = 0; i < count; ++i) {
     applyLineStyle(lines[i]);
+    tft.setTextColor(lines[i].color, bg);
     const int h =
         displayFontIsSmooth() ? lineHeightVlw(lines[i].vlw_size)
                               : lineHeightGfx(lines[i].gfx_font);
@@ -210,34 +211,87 @@ void statusScreenConnectingTick() {
 
 void statusScreenPortal() {
   const TextLine lines[] = {
-      {"Wi-Fi setup", 1.15f, &kPortalGfxTitle},
-      {"1. Join network:", 1.05f, &kPortalGfxBody},
-      {config::kPortalApName, 1.12f, &kPortalGfxEmphasis},
-      {"2. Open in browser:", 1.05f, &kPortalGfxBody},
-      {config::kPortalHostUrl, 1.12f, &kPortalGfxEmphasis},
-      {"or 192.168.4.1", 1.0f, &kPortalGfxBody},
+      {"Wi-Fi Setup", 1.15f, &kPortalGfxTitle, 0x5D3F},         // Glowing Blue
+      {"1. Join network:", 1.0f, &kPortalGfxBody, 0xFFFF},       // White
+      {config::kPortalApName, 1.12f, &kPortalGfxEmphasis, 0x07E0}, // Green
+      {"2. Open browser:", 1.0f, &kPortalGfxBody, 0xFFFF},       // White
+      {config::kPortalHostUrl, 1.12f, &kPortalGfxEmphasis, 0x07FF}, // Cyan
+      {"or 192.168.4.1", 1.0f, &kPortalGfxBody, 0xBDD7},         // Light Gray
   };
-  drawTextBlock(config::kColorYellow, config::kTextOnYellow, lines,
-                sizeof(lines) / sizeof(lines[0]));
+  drawTextBlock(0x0000, lines, sizeof(lines) / sizeof(lines[0]));
 }
 
 void statusScreenConnectFailed() {
   const TextLine lines[] = {
-      {"Could not connect", 1.15f, &kGfxTitle},
-      {"Check Wi-Fi password", 1.0f, &kGfxBody},
-      {"and signal strength.", 1.0f, &kGfxBody},
-      {"Hold BOOT 3 sec", 1.0f, &kGfxBody},
-      {"to reset Wi-Fi", 1.0f, &kGfxBody},
+      {"Could Not Connect", 1.15f, &kGfxTitle, 0xF800},         // Red
+      {"Check Wi-Fi password", 1.0f, &kGfxBody, 0xFFFF},       // White
+      {"and signal strength.", 1.0f, &kGfxBody, 0xFFFF},       // White
+      {"Hold BOOT 3 sec", 1.0f, &kGfxBody, 0xFFE0},            // Yellow
+      {"to reset Wi-Fi", 1.0f, &kGfxBody, 0xFFE0},             // Yellow
   };
-  drawTextBlock(config::kColorYellow, config::kTextOnYellow, lines,
-                sizeof(lines) / sizeof(lines[0]));
+  drawTextBlock(0x0000, lines, sizeof(lines) / sizeof(lines[0]));
 }
 
 void statusScreenWifiReset() {
   const TextLine lines[] = {
-      {"Wi-Fi reset", 1.15f, &kPortalGfxTitle},
-      {"Restarting...", 1.05f, &kPortalGfxBody},
+      {"FACTORY RESET", 1.15f, &kPortalGfxTitle, 0xF800},       // Red
+      {"Wiping settings...", 1.05f, &kPortalGfxBody, 0xFFFF},   // White
+      {"Rebooting...", 1.0f, &kPortalGfxBody, 0x07E0},         // Green
   };
-  drawTextBlock(config::kColorYellow, config::kTextOnYellow, lines,
-                sizeof(lines) / sizeof(lines[0]));
+  drawTextBlock(0x0000, lines, sizeof(lines) / sizeof(lines[0]));
+}
+
+void statusScreenSplash() {
+  displayFontEnsureLoaded(tft);
+  
+  uint16_t bg = 0x0000; // Pure solid black
+  uint16_t fg = 0x07E0; // Phosphor green
+  
+  tft.fillScreen(bg);
+  tft.setTextColor(fg, bg);
+  tft.setTextDatum(textdatum_t::middle_center);
+  
+  // Draw circular scope graphics
+  tft.drawCircle(kCenterX, kCenterY, 110, 0x0200); // Faint outer circle
+  tft.drawCircle(kCenterX, kCenterY, 80, 0x0180);  // Faint middle circle
+  tft.drawCircle(kCenterX, kCenterY, 50, 0x0100);  // Faint inner circle
+  tft.drawFastHLine(10, kCenterY, 220, 0x0180);    // Horizontal crosshair
+  tft.drawFastVLine(kCenterX, 10, 220, 0x0180);    // Vertical crosshair
+  
+  // Animate a quick sweep line
+  for (int angle = 0; angle < 180; angle += 4) {
+    float rad1 = angle * M_PI / 180.0f;
+    float rad2 = (angle + 180) * M_PI / 180.0f;
+    
+    // Draw sweep lines
+    tft.drawLine(kCenterX, kCenterY, kCenterX + cosf(rad1)*110, kCenterY + sinf(rad1)*110, fg);
+    tft.drawLine(kCenterX, kCenterY, kCenterX + cosf(rad2)*110, kCenterY + sinf(rad2)*110, fg);
+    
+    delay(15);
+    
+    // Erase sweep lines back to crosshairs / rings
+    tft.drawLine(kCenterX, kCenterY, kCenterX + cosf(rad1)*110, kCenterY + sinf(rad1)*110, bg);
+    tft.drawLine(kCenterX, kCenterY, kCenterX + cosf(rad2)*110, kCenterY + sinf(rad2)*110, bg);
+    
+    // Redraw grid elements so they don't get erased
+    tft.drawCircle(kCenterX, kCenterY, 110, 0x0200);
+    tft.drawCircle(kCenterX, kCenterY, 80, 0x0180);
+    tft.drawCircle(kCenterX, kCenterY, 50, 0x0100);
+    tft.drawFastHLine(10, kCenterY, 220, 0x0180);
+    tft.drawFastVLine(kCenterX, 10, 220, 0x0180);
+  }
+
+  // Draw the Text Block
+  tft.setTextColor(0xFFFF, bg); // White text
+  displayFontSetBitmap(tft, &fonts::FreeSansBold18pt7b);
+  tft.drawString("AirScope", kCenterX, kCenterY - 15);
+  
+  tft.setTextColor(fg, bg); // Green subtext
+  displayFontSetBitmap(tft, &fonts::FreeSans12pt7b);
+  tft.drawString("v2.1.0", kCenterX, kCenterY + 15);
+  
+  tft.setFont(&fonts::Font2);
+  tft.drawString("Initializing...", kCenterX, kCenterY + 45);
+  
+  delay(1000);
 }

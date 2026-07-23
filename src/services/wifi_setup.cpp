@@ -69,7 +69,7 @@ bool wifiLinkUp();
 
 constexpr int kCoordParamLen = 20;
 constexpr char kCoordInputAttrs[] =
-    " type=\"number\" step=\"0.000001\"";
+    " type=\"text\"";
 
 WiFiManagerParameter s_param_lat("radar_lat", "Latitude (deg)", "0",
                                 kCoordParamLen, kCoordInputAttrs);
@@ -191,7 +191,14 @@ void resetWifiCredentials() {
   eraseWifiCredentials();
   services::location::clear();
   ui::radar::unitsReset();
-  Serial.println("WiFi credentials, location, and units cleared");
+
+  Preferences prefs;
+  if (prefs.begin("airscope", false)) {
+    prefs.clear();
+    prefs.end();
+  }
+
+  Serial.println("WiFi credentials, location, units, and themes cleared (Factory Reset)");
 }
 
 void onConfigPortalApStarted(WiFiManager*) {
@@ -223,6 +230,170 @@ void ensureWifiManager() {
   s_wm.setAPStaticIPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
                            IPAddress(255, 255, 255, 0));
   s_wm.setHostname(config::kPortalHostname);
+  
+  s_wm.setCustomHeadElement(R"html(
+<style>
+body {
+  background-color: #0d1117 !important;
+  color: #c9d1d9 !important;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif !important;
+}
+h1 {
+  color: #58a6ff !important;
+  font-size: 24px !important;
+  text-align: center !important;
+  text-shadow: 0 0 10px rgba(88,166,255,0.4) !important;
+  margin-top: 15px !important;
+  margin-bottom: 5px !important;
+}
+div, p, label {
+  color: #8b949e !important;
+}
+a {
+  color: #58a6ff !important;
+  font-weight: 600 !important;
+}
+a:hover {
+  color: #79b8ff !important;
+}
+/* WiFiManager's signal-strength / lock icons are black SVGs — invert for dark bg */
+.q:before, .q:after {
+  filter: invert(0.85) !important;
+}
+input[type="text"], input[type="password"] {
+  background-color: #161b22 !important;
+  color: #f0f6fc !important;
+  border: 1px solid #30363d !important;
+  border-radius: 6px !important;
+  padding: 10px !important;
+  font-size: 15px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+  transition: border-color 0.2s, box-shadow 0.2s !important;
+}
+input[type="text"]:focus, input[type="password"]:focus {
+  border-color: #58a6ff !important;
+  box-shadow: 0 0 0 3px rgba(88,166,255,0.3) !important;
+  outline: none !important;
+}
+button, input[type="submit"] {
+  background-color: #238636 !important;
+  color: #ffffff !important;
+  border: 1px solid rgba(240,246,252,0.1) !important;
+  border-radius: 6px !important;
+  font-weight: 600 !important;
+  padding: 12px 20px !important;
+  font-size: 15px !important;
+  cursor: pointer !important;
+  width: 100% !important;
+  margin-top: 15px !important;
+  transition: background-color 0.2s, transform 0.1s !important;
+  box-shadow: 0 4px 10px rgba(0,0,0,0.3) !important;
+}
+button:hover, input[type="submit"]:hover {
+  background-color: #2ea043 !important;
+}
+button:active, input[type="submit"]:active {
+  transform: scale(0.98) !important;
+}
+.msg {
+  background-color: #1f1b05 !important;
+  border-color: #ffd33d !important;
+  color: #ffd33d !important;
+  border-radius: 6px !important;
+  padding: 10px !important;
+}
+.radar-container {
+  display: block !important;
+  text-align: center !important;
+  margin: 15px 0 10px 0 !important;
+}
+.radar-circle {
+  box-sizing: border-box !important;
+  display: inline-block !important;
+  width: 80px !important;
+  height: 80px !important;
+  border-radius: 50% !important;
+  border: 2px solid #58a6ff !important;
+  position: relative !important;
+  background: radial-gradient(circle, rgba(88,166,255,0.1) 0%, rgba(0,0,0,0) 70%) !important;
+  box-shadow: 0 0 15px rgba(88,166,255,0.2) !important;
+  padding: 0 !important;
+  margin: 0 auto !important;
+}
+.radar-circle::before {
+  content: '' !important;
+  position: absolute !important;
+  top: 50% !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 1px !important;
+  background: rgba(88,166,255,0.25) !important;
+  transform: translateY(-50%) !important;
+}
+.radar-circle::after {
+  content: '' !important;
+  position: absolute !important;
+  left: 50% !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 100% !important;
+  background: rgba(88,166,255,0.25) !important;
+  transform: translateX(-50%) !important;
+}
+.radar-sweep {
+  box-sizing: border-box !important;
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  /* WiFiManager's base CSS gives every div margin+padding — zero them so the
+     sweep stays a square centered inside the circle */
+  margin: 0 !important;
+  padding: 0 !important;
+  background: conic-gradient(from 0deg, rgba(88,166,255,0.35) 0%, rgba(88,166,255,0) 25%, transparent 25%) !important;
+  border-radius: 50% !important;
+  transform-origin: center center !important;
+  animation: radar-sweep-anim 2.5s linear infinite !important;
+}
+@keyframes radar-sweep-anim {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+</style>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+  var latInput = document.getElementById("radar_lat");
+  var lonInput = document.getElementById("radar_lon");
+  if (latInput) { latInput.type = "text"; latInput.removeAttribute("inputmode"); }
+  if (lonInput) { lonInput.type = "text"; lonInput.removeAttribute("inputmode"); }
+
+  // 1. Rename the main header to AirScope Portal
+  var h1 = document.querySelector("h1");
+  if (h1) {
+    h1.innerHTML = "📡 AirScope Portal";
+  }
+
+  // 2. Inject animated radar scope graphics
+  var radarContainer = document.createElement("div");
+  radarContainer.className = "radar-container";
+  radarContainer.innerHTML = '<div class="radar-circle"><div class="radar-sweep"></div></div>';
+  if (h1 && h1.parentNode) {
+    h1.parentNode.insertBefore(radarContainer, h1.nextSibling);
+  }
+  
+  // 3. Inject descriptive instruction banner
+  var desc = document.createElement("div");
+  desc.style.cssText = "text-align: center; font-size: 13px; margin: 10px 0 20px 0; color: #8b949e;";
+  desc.innerHTML = "Configure local Wi-Fi connection and station coordinates below.";
+  if (radarContainer.parentNode) {
+    radarContainer.parentNode.insertBefore(desc, radarContainer.nextSibling);
+  }
+});
+</script>
+)html");
+
   s_wm.setAPCallback(onConfigPortalApStarted);
   attachPortalParams(s_wm);
   s_wm_configured = true;

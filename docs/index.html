@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AirScope Web Flasher</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --panel: #161b22;
+      --border: #30363d;
+      --text: #c9d1d9;
+      --muted: #8b949e;
+      --accent: #58a6ff;
+      --green: #238636;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 480px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 32px 28px;
+      text-align: center;
+    }
+    h1 {
+      color: var(--accent);
+      font-size: 26px;
+      margin: 0 0 4px;
+      text-shadow: 0 0 12px rgba(88, 166, 255, 0.35);
+    }
+    p.sub { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+    .radar {
+      width: 90px;
+      height: 90px;
+      margin: 0 auto 24px;
+      border: 2px solid var(--accent);
+      border-radius: 50%;
+      position: relative;
+      background: radial-gradient(circle, rgba(88,166,255,0.12) 0%, rgba(0,0,0,0) 70%);
+      box-shadow: 0 0 18px rgba(88,166,255,0.25);
+      overflow: hidden;
+    }
+    .radar::before, .radar::after {
+      content: '';
+      position: absolute;
+      background: rgba(88,166,255,0.25);
+    }
+    .radar::before { top: 50%; left: 0; width: 100%; height: 1px; }
+    .radar::after { left: 50%; top: 0; width: 1px; height: 100%; }
+    .sweep {
+      position: absolute;
+      inset: 0;
+      background: conic-gradient(from 0deg, rgba(88,166,255,0.4) 0%, rgba(88,166,255,0) 25%, transparent 25%);
+      animation: spin 2.5s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    ol {
+      text-align: left;
+      color: var(--muted);
+      font-size: 14px;
+      line-height: 1.7;
+      margin: 0 0 24px;
+      padding-left: 22px;
+    }
+    ol b { color: var(--text); }
+    esp-web-install-button::part(button) {
+      background: var(--green);
+      color: #fff;
+      font-weight: 600;
+      font-size: 15px;
+      border-radius: 6px;
+      padding: 12px 28px;
+      border: 1px solid rgba(240,246,252,0.1);
+      cursor: pointer;
+    }
+    .note { color: var(--muted); font-size: 12px; margin-top: 20px; }
+    .note a { color: var(--accent); text-decoration: none; }
+    .unsupported { color: #ffd33d; font-size: 13px; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>📡 AirScope</h1>
+    <p class="sub">Live ADS-B plane radar &mdash; ESP32-C3 + round GC9A01 display</p>
+    <div class="radar"><div class="sweep"></div></div>
+    <ol>
+      <li>Connect the board over <b>USB-C</b>.</li>
+      <li>If it isn't detected: hold <b>BOOT</b>, tap <b>RESET</b>, release BOOT.</li>
+      <li>Click <b>Install</b> and pick the serial port.</li>
+      <li>After flashing, join the <b>AirScope-Setup</b> Wi-Fi to configure.</li>
+    </ol>
+    <esp-web-install-button manifest="manifest.json">
+      <span slot="unsupported" class="unsupported">
+        This browser doesn't support Web Serial &mdash; use Chrome or Edge on desktop.
+      </span>
+    </esp-web-install-button>
+    <p class="note">
+      Flashing erases the device and installs the latest AirScope firmware.<br>
+      Source &amp; docs on <a href="https://github.com/SilentWolf75/AirScope">GitHub</a>.
+    </p>
+  </div>
+  <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 #pragma once
 
+void statusScreenSplash();
 void statusScreenPortal();
 void statusScreenConnectFailed();
 void statusScreenWifiReset();
